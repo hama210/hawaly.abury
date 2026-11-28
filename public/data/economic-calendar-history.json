@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-11-27T13:52:32.432Z",
+  "updatedAt": "2026-11-28T23:39:09.097Z",
   "events": [
     {
       "id": "eur-30-y-bond-auction-de.20261111T1030",
@@ -4407,6 +4407,20 @@
       "actual": "",
       "previous": "0.7%",
       "period": "2026-10",
+      "status": "scheduled",
+      "confidence": "sources_agree",
+      "movedFrom": ""
+    },
+    {
+      "id": "eur-general-election-es.20261128T2300",
+      "time": "2026-11-28T23:00:00.000Z",
+      "currency": "EUR",
+      "impact": "high",
+      "title": "General Election (ES)",
+      "forecast": "",
+      "actual": "",
+      "previous": "",
+      "period": "",
       "status": "scheduled",
       "confidence": "sources_agree",
       "movedFrom": ""
