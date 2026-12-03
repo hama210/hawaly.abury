@@ -115,8 +115,8 @@ const NEWS_MAX_FUTURE_MS = 24 * 60 * 60 * 1000;
 const IRAQ_TERMS = /\b(iraq|iraqi|baghdad|kurdistan|erbil|sulaimani|sulaymaniyah|duhok|dohuk|basra|mosul|dinar|iqd|cbi|somo|rafidain|rasheed|krg)\b|central bank of iraq|iraq business/i;
 // Kurdish Sorani and Arabic words from original regional publisher feeds.
 // Do not discard genuine local stories merely because the headline is not English.
-const IRAQ_LOCAL_TERMS = /(?:عێراق|العراق|هەولێر|أربيل|اربيل|بغداد|بەغدا|کوردستان|كردستان|سلێمانی|السليمانية|دهۆک|دهوك)/u;
-const IRAQ_LOCAL_ECONOMY_TERMS = /(?:ئابووری|اقتصاد|نەوت|نفط|دینار|دينار|دۆلار|دولار|بودجە|موازنة|بانک|بنك|مووچە|رواتب|بازاڕ|أسواق|سوق|مصرف|تجارة|استثمار|صادرات|هاوردە)/u;
+const IRAQ_LOCAL_TERMS = /(?:عێراق|العراق|هەولێر|أربيل|اربيل|بغداد|بەغدا|کوردستان|كردستان|سلێمانی|السليمانية|دهۆک|دهوك|کرکووک|کەرکووک|كركوك|هەڵەبجە|حلبجة)/u;
+const IRAQ_LOCAL_ECONOMY_TERMS = /(?:ئابووری|اقتصاد|نەوت|نفط|دینار|دينار|دۆلار|دولار|بودجە|موازنة|بانک|بنك|مووچە|رواتب|بازاڕ|أسواق|سوق|مصرف|تجارة|استثمار|صادرات|هاوردە|هاوردن|هەناردە|گومرگ|جمارك|الكمارك|باج|ضرائب|وزە|طاقة|بەرهەمهێنان|إنتاج|انتاج)/u;
 // Category cover images are served from Hawal itself so they're available without external CDNs.
 
 const highWords = ['fed','fomc','cpi','nfp','rate decision','interest rate','war','attack','airstrike','strike','strikes','sanction','sanctions','missile','drone','weapon','weapons','terrorism','terrorist','ceasefire','invasion','conflict','blockade','strait of hormuz','centcom','irgc','opec','central bank','recession','inflation','gdp','oil exports','central bank of iraq','trump','tariff','white house','iraq','baghdad','kurdistan','dinar','cbi','somo','budget','salary','salaries','oil revenue','basra','ceyhan','rafidain','rasheed','ukraine','russia','israel','iran','tehran','gaza','lebanon','red sea','houthi','nato'];
@@ -135,6 +135,9 @@ const CONFLICT_EVENT_TERMS = /\b(war|conflict|attack|attacks|airstrike|airstrike
 const CONFLICT_DEVELOPMENT_TERMS = /\b(war|conflict|hostilities|attack|attacks|airstrike|airstrikes|strike|strikes|missile|missiles|drone|drones|ceasefire|truce|blockade|sanction|sanctions|escalation|de-escalation|deescalation|peace|deal|agreement|talk|talks|negotiation|negotiations|standoff|stand-off|crisis|threat|ultimatum)\b|strait of hormuz|\bhormuz\b/i;
 const IRAN_TERMS = /\b(iran|iranian|tehran|irgc)\b|strait of hormuz|\bhormuz\b/i;
 const MIDDLE_EAST_TERMS = /\b(iran|iranian|tehran|irgc|israel|israeli|gaza|hamas|west bank|lebanon|lebanese|hezbollah|syria|syrian|iraq|iraqi|yemen|yemeni|houthi|gulf|qatar|jordan|amman|saudi|uae|bahrain|oman)\b|middle east|strait of hormuz|red sea/i;
+// Narrow additions for general business feeds. Do not loosen geopolitics,
+// metals, government release, age, or publisher-specific rules.
+const ENERGY_COST_TERMS = /\b(?:petrol|gasoline|diesel|fuel|electricity|energy)\s+(?:prices?|costs?|bills?|tariffs?)\b|\b(?:prices?|costs?|bills?)\s+(?:of|for)\s+(?:petrol|gasoline|diesel|fuel|electricity|energy)\b/i;
 const FOCUS_MARKET_TERMS = /\b(iqd|dinar|cbi|iraq|baghdad|kurdistan|euro|ecb|sterling|pound|boe|gold|silver|xau|xag|bullion|nasdaq|dow|djia|stocks|equities|inflation|cpi|nfp|fomc|fed|rates|dollar|forex|tariff|recession|gdp|opec|pce|employment|payrolls)\b|eur\/usd|gbp\/usd|usd\/iqd|interest rate|central bank|wall street|oil revenue|federal reserve|bank of england|european central bank|personal income|trade deficit|economic growth|gross domestic product/i;
 const TRUSTED_PUBLISHERS = /\b(reuters|associated press|ap news|bbc|al jazeera|bloomberg|cnbc|financial times|wall street journal|washington post|new york times|guardian|dw|france 24|cnn|nbc news|cbs news|abc news|npr|pbs|euronews|the national|u\.s\. department of the treasury|shafaq|rudaw|kurdistan24|iraqi news agency|ina|iraq business news)\b/i;
 const FOREX_TERMS = /\b(euro|ecb|eurozone|sterling|pound|boe|britain|british|uk economy)\b|eur\/usd|gbp\/usd|european central bank|bank of england/i;
@@ -263,10 +266,12 @@ function isIraqEconomy(item){
   const text = `${item.title} ${item.summary} ${item.source}`.toLowerCase();
   const group = String(item.sourceGroup || item.source || '');
   const iraqRelated = (IRAQ_TERMS.test(text) || IRAQ_LOCAL_TERMS.test(text)) || /^(?:IraqiNews|Iraq Business News)$/i.test(group);
-  const economyRelated = /\b(economy|economic|oil|gas|opec|somo|budget|salary|salaries|dinar|iqd|bank|banking|cbi|finance|financial|investment|trade|customs|tax|stock|isx|securities|exports|imports|pipeline|power|electricity|agriculture|wheat|water|development|project|port|railway|private sector|jobs|unemployment|revenue|payroll|deficit|loan|dollar)\b/i.test(text)
-    || /Economy|Dinar|Budget|Oil|Business|Banking|Finance|Investment|Stock|Trade|Power|Gas|Agriculture|Private Sector|KRG Budget|SOMO|Ministry|EIA|MEES|Iraq Oil Report|Central Bank/i.test(group)
-    || IRAQ_LOCAL_ECONOMY_TERMS.test(text);
-  return iraqRelated && economyRelated;
+  const articleText = `${item.title} ${item.summary}`;
+  const explicitEconomy = /\b(economy|economic|oil|gas|opec|somo|budget|salary|salaries|dinar|iqd|bank|banking|cbi|finance|financial|investment|trade|customs|tax|stock|isx|securities|exports|imports|pipeline|power|electricity|agriculture|wheat|water|development|project|port|railway|private sector|jobs|unemployment|revenue|payroll|deficit|loan|dollar)\b/i.test(articleText)
+    || IRAQ_LOCAL_ECONOMY_TERMS.test(articleText);
+  const sports = /\b(?:football|soccer|basketball|league match)\b|وەرزش|تۆپی پێ|كرة القدم|مباراة رياضية/i.test(articleText);
+  const economySource = /Economy|Dinar|Budget|Oil|Business|Banking|Finance|Investment|Stock|Trade|Power|Gas|Agriculture|Private Sector|KRG Budget|SOMO|Ministry|EIA|MEES|Iraq Oil Report|Central Bank/i.test(group);
+  return iraqRelated && (explicitEconomy || (economySource && !sports));
 }
 
 function isFreshNewsItem(item, now = Date.now(), maxAgeMs = NEWS_MAX_AGE_MS){
@@ -305,7 +310,7 @@ function isRelevantToFeed(item, feed){
   if(feed.category === 'forex') return FOREX_TERMS.test(text) || US_MACRO_TERMS.test(text);
   if(feed.category === 'metals') return METAL_TERMS.test(text) || US_MACRO_TERMS.test(text) || WAR_TERMS.test(text);
   if(feed.category === 'indices') return INDEX_TERMS.test(text) || US_MACRO_TERMS.test(text) || WAR_TERMS.test(text);
-  return FOCUS_MARKET_TERMS.test(text);
+  return FOCUS_MARKET_TERMS.test(text) || (feed.category === 'markets' && ENERGY_COST_TERMS.test(text));
 }
 
 function itemKey(item){
@@ -404,7 +409,7 @@ async function fetchFeedAttempt(feed, timeoutMs, batchSignal){
     // A 200 response may still be an HTML captcha/error page, not RSS.
     // Never label such a broken feed as merely 'quiet'.
     if(!/<(?:rss|feed|rdf:RDF)\b/i.test(xml)) throw new Error('invalid RSS/Atom document');
-    const items = [...xml.matchAll(/<(item|entry)\b[\s\S]*?<\/\1>/gi)].slice(0,perFeedLimit).map((m, idx)=>{
+    const candidates = [...xml.matchAll(/<(item|entry)\b[\s\S]*?<\/\1>/gi)].slice(0,perFeedLimit).map((m, idx)=>{
       const entry = m[0];
       const rawTitle = extractTag(entry,'title');
       const isGoogleFeed = feed.url.includes('news.google.com');
@@ -422,13 +427,29 @@ async function fetchFeedAttempt(feed, timeoutMs, batchSignal){
       const base = { id: `${feed.source}-${idx}-${title}`.slice(0,180), title, titleEn: title, summary, summaryEn: summary, content, contentEn: content, contentStatus, source, sourceGroup: feed.source, sourceTier: feed.tier, category: feed.category, link, publishedAt, image, imageSource:publisherImage ? 'publisher' : 'illustration', displayMaxAgeDays: Number(feed.maxAgeDays) || 3 };
       const intel = analyze(base);
       return { ...base, intelligence: intel, impact: intel.impact, sentiment: intel.sentiment, affected: intel.assets, iraqImpact: intel.iraqImpact, conflictRegion: feed.category === 'geopolitics' ? conflictRegionFor(base) : null };
-    }).filter(i=>i.title && (feed.format !== 'centcom-dvids' || i.link.includes('dvidshub.net/news/')))
-      .filter(i=>isFreshNewsItem(i, Date.now(), (Number(feed.maxAgeDays) || 3) * 24 * 60 * 60 * 1000))
-      .filter(item=>isRelevantToFeed(item, feed));
+    });
+    const filterCounts = { inspected:candidates.length, invalid:0, missingDate:0, outsideWindow:0, offTopic:0, accepted:0 };
+    const now = Date.now();
+    const maxAge = (Number(feed.maxAgeDays) || 3) * 24 * 60 * 60 * 1000;
+    const items = candidates.filter(item=>{
+      if(!item.title || (feed.format === 'centcom-dvids' && !item.link.includes('dvidshub.net/news/'))){
+        filterCounts.invalid++;
+      }else if(!Number.isFinite(Date.parse(item.publishedAt))){
+        filterCounts.missingDate++;
+      }else if(!isFreshNewsItem(item,now,maxAge)){
+        filterCounts.outsideWindow++;
+      }else if(!isRelevantToFeed(item,feed)){
+        filterCounts.offTopic++;
+      }else{
+        filterCounts.accepted++;
+        return true;
+      }
+      return false;
+    });
     if(!items.length){
-      return { source: feed.source, ok: false, items: [], durationMs: Date.now() - startedAt, error: 'no usable recent items' };
+      return { source: feed.source, ok: false, items: [], durationMs: Date.now() - startedAt, error: 'no usable recent items', filterCounts };
     }
-    return { source: feed.source, ok: true, items, durationMs: Date.now() - startedAt };
+    return { source: feed.source, ok: true, items, durationMs: Date.now() - startedAt, filterCounts };
   }catch(e){
     const message = e instanceof Error ? e.message : String(e);
     return { source: feed.source, ok: false, items: [], durationMs: Date.now() - startedAt, error: message || 'feed request failed' };
@@ -622,7 +643,8 @@ export async function onRequest(context) {
     durationMs:result.durationMs,
     via:result.via || 'direct',
     ...(result.directError ? { directError:result.directError } : {}),
-    ...(result.error ? { reason:result.error } : {})
+    ...(result.error ? { reason:result.error } : {}),
+    ...(result.filterCounts ? { filterCounts:result.filterCounts } : {})
   }));
   if(failures.length){
     console.warn(JSON.stringify({
