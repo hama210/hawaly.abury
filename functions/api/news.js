@@ -397,7 +397,10 @@ async function fetchFeedAttempt(feed, timeoutMs, batchSignal){
       cf: { cacheTtl: SOURCE_CACHE_TTL, cacheEverything: false },
       headers: { 'user-agent': 'HawaliAburiBot/1.7' }
     });
-    if(!res.ok) throw new Error(String(res.status));
+    if(!res.ok){
+      const retryAfter = res.status === 429 ? res.headers.get('retry-after') : null;
+      return {source:feed.source,ok:false,items:[],durationMs:Date.now()-startedAt,error:String(res.status),...(retryAfter ? {retryAfter} : {})};
+    }
     const perFeedLimit = feed.format === 'fed-warsh' ? 90
       : feed.format === 'fed-official' ? 45
       : feed.format === 'centcom-dvids' ? 36
@@ -505,7 +508,64 @@ async function fetchFeed(feed, timeoutMs, batchSignal){
   });
 }
 
-export async function fetchFeeds(feeds, timeoutMs, concurrency = FETCH_CONCURRENCY, overallBudgetMs = 0){
+const PILOT_SOURCES = new Set(['Reuters Markets', 'Reuters Forex', 'AP Middle East Conflict']);
+const SNAPSHOT_MAX_MS = 30 * 60_000;
+const DEFAULT_BACKOFF_MS = 10 * 60_000;
+
+function retryAfterMs(value, now){
+  if(!value) return DEFAULT_BACKOFF_MS;
+  const until = /^\d+$/.test(value) ? now + Number(value) * 1000 : Date.parse(value);
+  return Number.isFinite(until) ? Math.max(DEFAULT_BACKOFF_MS, until - now) : DEFAULT_BACKOFF_MS;
+}
+
+async function fetchPilotFeed(feed, timeoutMs, signal, pilot){
+  if(!pilot?.cache || !PILOT_SOURCES.has(feed.source)) return fetchFeed(feed, timeoutMs, signal);
+  const keyUrl = new URL('/api/news',pilot.origin);
+  keyUrl.searchParams.set('source-snapshot-v1',feed.source);
+  const key = new Request(keyUrl);
+  const cached = await cachedFeedResponse(pilot.cache,key,200);
+  let state = {};
+  try{ if(cached) state = await cached.json() || {}; }catch{}
+  const fallback = (error,now) => {
+    const maxAge = (Number(feed.maxAgeDays) || 3) * 24 * 60 * 60 * 1000;
+    const items = Number.isFinite(state.savedAt) && now >= state.savedAt && now - state.savedAt < SNAPSHOT_MAX_MS && Array.isArray(state.items)
+      ? state.items.filter(i=>isFreshNewsItem(i,now,maxAge))
+      : [];
+    const snapshotAt = items.length ? new Date(state.savedAt).toISOString() : null;
+    return {
+      source:feed.source,ok:false,items:items.map(i=>({...i,feedSnapshotAt:snapshotAt})),durationMs:0,error,
+      ...(snapshotAt ? {snapshotAt} : {}),
+      ...(state.retryAt > now ? {nextRetryAt:new Date(state.retryAt).toISOString()} : {})
+    };
+  };
+  const save = (next, ttlSeconds) => {
+    try{
+      const write = pilot.cache.put(key,Response.json(next,{headers:{'Cache-Control':'public, max-age=' + ttlSeconds}})).catch(()=>{});
+      if(pilot.waitUntil) pilot.waitUntil(write);
+      return write;
+    }catch{ return Promise.resolve(); }
+  };
+  if(signal?.aborted) return fallback('news batch budget exceeded',Date.now());
+  if(state.retryAt > Date.now()) return fallback('429',Date.now());
+  const result = await fetchFeed(feed,timeoutMs,signal);
+  const now = Date.now();
+  let write;
+  if(result.ok){
+    write = save({savedAt:now,items:result.items},SNAPSHOT_MAX_MS / 1000);
+  }else if(result.error === 'no usable recent items'){
+    // A healthy but quiet feed must not resurrect a previous snapshot.
+    write = save({},1);
+  }else if(result.error === '429'){
+    const delay = retryAfterMs(result.retryAfter,now);
+    state.retryAt = now + delay;
+    write = save(state,Math.ceil(Math.max(delay,SNAPSHOT_MAX_MS) / 1000));
+  }
+  if(write && !pilot.waitUntil) await write;
+  if(result.ok || result.error === 'no usable recent items') return result;
+  return {...fallback(result.error,now),durationMs:result.durationMs};
+}
+
+export async function fetchFeeds(feeds, timeoutMs, concurrency = FETCH_CONCURRENCY, overallBudgetMs = 0, pilot){
   const results = new Array(feeds.length);
   const controller = new AbortController();
   const deadline = overallBudgetMs > 0
@@ -515,7 +575,7 @@ export async function fetchFeeds(feeds, timeoutMs, concurrency = FETCH_CONCURREN
   async function run(){
     while(cursor < feeds.length && !controller.signal.aborted){
       const index = cursor++;
-      results[index] = await fetchFeed(feeds[index], timeoutMs, controller.signal);
+      results[index] = await fetchPilotFeed(feeds[index], timeoutMs, controller.signal, pilot);
     }
   }
   const workers = Promise.all(Array.from({ length: Math.min(concurrency, feeds.length) }, run));
@@ -550,7 +610,7 @@ export async function fetchFeeds(feeds, timeoutMs, concurrency = FETCH_CONCURREN
 
 function cacheKeyFor(url, mode, batch, limit){
   const cacheUrl = new URL(url.origin + url.pathname);
-  cacheUrl.searchParams.set('version', 'more-news-v22-bounded-publisher-fallback');
+  cacheUrl.searchParams.set('version', 'more-news-v23-source-resilience-pilot');
   cacheUrl.searchParams.set('mode', mode);
   if(mode === 'full') cacheUrl.searchParams.set('batch', String(batch));
   cacheUrl.searchParams.set('limit', String(limit));
@@ -628,7 +688,8 @@ export async function onRequest(context) {
     selectedFeeds,
     mode === 'fast' ? FAST_FEED_TIMEOUT_MS : FULL_FEED_TIMEOUT_MS,
     mode === 'fast' ? selectedFeeds.length : FETCH_CONCURRENCY,
-    mode === 'fast' ? FAST_BATCH_BUDGET_MS : 0
+    mode === 'fast' ? FAST_BATCH_BUDGET_MS : 0,
+    {cache,origin:url.origin,waitUntil:context.waitUntil?.bind(context)}
   );
   const raw = feedResults.flatMap(result => result.items);
   const items = selectPrioritizedNews(raw,limit);
@@ -644,6 +705,8 @@ export async function onRequest(context) {
     via:result.via || 'direct',
     ...(result.directError ? { directError:result.directError } : {}),
     ...(result.error ? { reason:result.error } : {}),
+    ...(result.snapshotAt ? { snapshotAt:result.snapshotAt } : {}),
+    ...(result.nextRetryAt ? { nextRetryAt:result.nextRetryAt } : {}),
     ...(result.filterCounts ? { filterCounts:result.filterCounts } : {})
   }));
   if(failures.length){
@@ -656,10 +719,11 @@ export async function onRequest(context) {
       failures
     }));
   }
+  const containsSnapshot = items.some(item=>item.feedSnapshotAt);
   const ttl = mode === 'fast' ? FAST_CACHE_TTL : FULL_CACHE_TTL;
   const response = Response.json({
     updatedAt: new Date().toISOString(),
-    status: items.length ? 'live' : 'unavailable',
+    status: items.some(item=>!item.feedSnapshotAt) ? 'live' : items.length ? 'stale' : 'unavailable',
     order: 'latest-first',
     count: items.length,
     translated: false,
@@ -669,7 +733,7 @@ export async function onRequest(context) {
     feedStats: { total: FEEDS.length, requested: selectedFeeds.length, succeeded, failed: failures.length, failures, sources:sourceHealth },
     items
   }, { headers: {
-    'Cache-Control': `public, max-age=${ttl}, must-revalidate`,
+    'Cache-Control': containsSnapshot ? 'no-store' : `public, max-age=${ttl}, must-revalidate`,
     'X-News-Cache': 'MISS',
     'X-News-Mode': mode,
     'X-News-Order': 'latest-first',
@@ -677,7 +741,7 @@ export async function onRequest(context) {
   }});
 
   // All-source failures should be retried on the next request, not cached as news.
-  if(cacheKey && succeeded > 0){
+  if(cacheKey && succeeded > 0 && !containsSnapshot){
     const cacheWrite = cache.put(cacheKey, response.clone()).catch(error => {
       console.warn(JSON.stringify({ event:'news_cache_write_failed', message:error instanceof Error ? error.message : String(error) }));
     });

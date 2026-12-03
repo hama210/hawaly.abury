@@ -123,8 +123,15 @@ function timeAgo(value, lang) {
 }
 
 function isNewStory(item) {
+  if (item?.feedSnapshotAt) return false;
   const publishedAt = Date.parse(item?.publishedAt);
   return Number.isFinite(publishedAt) && Date.now() - publishedAt <= 90 * 60 * 1000;
+}
+
+function SourceSnapshotNotice({ value, lang }) {
+  if (!value) return null;
+  const label = lang === 'ku' ? 'دوا وەشانی سەرچاوە' : lang === 'ar' ? 'آخر نسخة محفوظة من المصدر' : 'Last saved from source';
+  return <span className="source-snapshot">{label} · <time dateTime={value} title={value}>{timestamp(value,lang)}</time></span>;
 }
 
 function sourceTitle(item,lang) {
@@ -372,7 +379,7 @@ function Hero({ item, lang, dict, onOpen }) {
       <h2 dir="auto">{sourceTitle(item,lang)}</h2>
       {storyExcerpt(item, lang) && <p dir="auto">{storyExcerpt(item, lang)}</p>}
       <div className="hero-effects">{intel.effects?.slice(0, 4).map(effect => <EffectBadge key={effect.asset} effect={effect} lang={lang} />)}</div>
-      <div className="story-meta"><span className="source-with-trust"><span>{item.source}</span><SourceTrustBadge tier={item.sourceTier} lang={lang} /></span>{isNewStory(item) && <span className="fresh-pill">{uiCopy[lang]?.fresh}</span>}<span>•</span><time dateTime={item.publishedAt} title={timestamp(item.publishedAt,lang)}>{timestamp(item.publishedAt,lang)}</time><span>•</span><span>{impactLabel(intel.impact, lang)}</span></div>
+      <div className="story-meta"><span className="source-with-trust"><span>{item.source}</span><SourceTrustBadge tier={item.sourceTier} lang={lang} /></span><SourceSnapshotNotice value={item.feedSnapshotAt} lang={lang} />{isNewStory(item) && <span className="fresh-pill">{uiCopy[lang]?.fresh}</span>}<span>•</span><time dateTime={item.publishedAt} title={timestamp(item.publishedAt,lang)}>{timestamp(item.publishedAt,lang)}</time><span>•</span><span>{impactLabel(intel.impact, lang)}</span></div>
     </div>
   </article>;
 }
@@ -382,7 +389,7 @@ function NewsCard({ item, lang, onOpen }) {
   return <article className="story-card">
     <button className={'story-image'+(imageForNews(item)?'':' img-failed')} data-image-state={noPhotoLabel[lang]} type="button" onClick={() => onOpen(item)} aria-label={sourceTitle(item,lang)}><img src={imageForNews(item) || undefined} data-news-recovery={imageRecoveryForNews(item) || undefined} data-news-category={item.category || "markets"} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={imageFallback} /></button>
     <div className="story-copy">
-      <div className="story-source"><span className="source-with-trust"><span>{item.source}</span><SourceTrustBadge tier={item.sourceTier} lang={lang} /></span><span className="story-age">{isNewStory(item) && <b className="fresh-pill">{uiCopy[lang]?.fresh}</b>}<time dateTime={item.publishedAt}>{timestamp(item.publishedAt,lang)}</time></span></div>
+      <div className="story-source"><span className="source-with-trust"><span>{item.source}</span><SourceTrustBadge tier={item.sourceTier} lang={lang} /></span><span className="story-age"><SourceSnapshotNotice value={item.feedSnapshotAt} lang={lang} />{isNewStory(item) && <b className="fresh-pill">{uiCopy[lang]?.fresh}</b>}<time dateTime={item.publishedAt}>{timestamp(item.publishedAt,lang)}</time></span></div>
       <a className="story-original" href={safeUrl(item.link)} target="_blank" rel="noopener noreferrer">{dashboardCopy[lang].original} ↗</a><button dir="auto" className="story-title" type="button" onClick={() => onOpen(item)}>{sourceTitle(item,lang)}</button>
       {storyExcerpt(item,lang) && <p dir="auto" className="story-excerpt">{storyExcerpt(item,lang)}</p>}
       <div className="card-effects">{intel.effects?.slice(0, 3).map(effect => <EffectBadge key={effect.asset} effect={effect} lang={lang} />)}</div>
@@ -499,7 +506,7 @@ function SourcesDisclosure({ lang, news, sourceHealth = {} }) {
     {open && <div className="sources-panel" role="dialog" aria-label={disclosure.all}>
       <div className="sources-head"><div><strong>{disclosure.all}</strong><small>{sources.length ? `${sources.length} ${t[lang]?.sources}` : disclosure.loading}</small></div><button type="button" onClick={() => setOpen(false)} aria-label={copy.close}>×</button></div>
       <p>{disclosure.note}</p>
-      <div className="sources-list">{sources.length ? sources.map(source => { const status = sourceHealth[source.source]?.status || (activeSources.has(source.source) ? 'active' : 'unchecked'); const active = status === 'active'; return <span className={active ? 'source-active' : 'source-quiet'} key={source.source}><b>{source.source}</b><small>{sourceTierCopy[lang]?.[source.tier] || sourceTierCopy.en.curated} · {statusCopy[status] || statusCopy.unchecked}</small></span>; }) : <span>{disclosure.loading}...</span>}</div>
+      <div className="sources-list">{sources.length ? sources.map(source => { const health = sourceHealth[source.source]; const status = health?.status || (activeSources.has(source.source) ? 'active' : 'unchecked'); const active = status === 'active'; return <span className={active ? 'source-active' : 'source-quiet'} key={source.source}><b>{source.source}</b><small>{sourceTierCopy[lang]?.[source.tier] || sourceTierCopy.en.curated} · {statusCopy[status] || statusCopy.unchecked}</small><SourceSnapshotNotice value={health?.snapshotAt} lang={lang} /></span>; }) : <span>{disclosure.loading}...</span>}</div>
     </div>}
     <button className="sources-toggle" type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}><span>Sources</span><b>{sources.length || '...'}</b></button>
   </aside>;

@@ -70,7 +70,9 @@ function isFreshLiveItem(item, now = Date.now()) {
   const publishedAt = Date.parse(item?.publishedAt);
   // Official historical remarks remain accessible longer than daily news.
   const sourceWindowMs = Math.min(120, Math.max(3, Number(item?.displayMaxAgeDays) || 3)) * 24 * 60 * 60 * 1000;
+  const savedAt = Date.parse(item?.feedSnapshotAt);
   return !item?.isFallback
+    && (!item?.feedSnapshotAt || (Number.isFinite(savedAt) && savedAt <= now && now - savedAt < 30 * 60_000))
     && Number.isFinite(publishedAt)
     && publishedAt >= now - Math.max(NEWS_DISPLAY_MAX_AGE, sourceWindowMs)
     && publishedAt <= now + NEWS_MAX_FUTURE_AGE;
