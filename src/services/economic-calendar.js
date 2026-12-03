@@ -1,3 +1,5 @@
+import {normalizeBlsAttribution} from '../lib/bls-calendar.js';
+
 // Public no-key endpoint. Provider documentation says CORS is enabled and responses are cached ~15m.
 export const CALENDAR_SOURCE_URL = 'https://showmytrades.com/tools/economic-calendar';
 export const CALENDAR_API_URL = 'https://showmytrades.com/api/public/calendar/v1?days=7&impact=all';
@@ -65,7 +67,24 @@ export async function fetchEconomicCalendar(signal) {
 // several times a day. The provider itself has no older-events endpoint.
 export function normalizeCalendarHistory(payload) {
   if (!payload || !Array.isArray(payload.events)) throw new Error('Invalid calendar history');
-  const events = normalizeCalendarPayload({events:payload.events}).events;
+  const adpById = new Map();
+  for(const raw of payload.events){
+    if(raw?.archiveSource?.name !== 'ADP' || typeof raw.archiveSource.url !== 'string') continue;
+    try{
+      const url = new URL(raw.archiveSource.url);
+      if(url.origin === 'https://mediacenter.adp.com' && !url.username && !url.password && typeof raw.id === 'string'){
+        adpById.set(raw.id,{name:'ADP',url:url.href});
+      }
+    }catch{}
+  }
+  const blsById = new Map(payload.events.filter(raw=>raw && normalizeBlsAttribution(raw.actualSource))
+    .map(raw=>[raw.id,normalizeBlsAttribution(raw.actualSource)]));
+  const events = normalizeCalendarPayload({events:payload.events}).events
+    .map(event=>{
+      const bls = blsById.get(event.id);
+      const archiveSource = adpById.get(event.id);
+      return {...event,...(bls ? {actualSource:bls} : {}),...(archiveSource ? {archiveSource} : {})};
+    });
   const updatedAt = typeof payload.updatedAt === 'string'
     && Number.isFinite(Date.parse(payload.updatedAt)) ? payload.updatedAt : null;
   return { events, updatedAt };
@@ -77,4 +96,13 @@ export async function fetchCalendarHistory(signal) {
   });
   if (!response.ok) throw new Error('Calendar history HTTP ' + response.status);
   return normalizeCalendarHistory(await response.json());
+}
+
+export async function fetchCalendarBlsReleases(kinds,signal) {
+  if(!kinds.length) return [];
+  const url = '/api/bls-calendar?kind=' + encodeURIComponent([...kinds].sort().join(','));
+  const response = await fetch(url,{signal,headers:{Accept:'application/json'}});
+  if(!response.ok) return [];
+  const payload = await response.json();
+  return Array.isArray(payload.releases) ? payload.releases : [];
 }

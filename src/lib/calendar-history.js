@@ -94,6 +94,9 @@ export function mergeCalendarEvents(older = [], newer = []) {
     }
     if (hasPublishedCalendarActual(saved) && !hasPublishedCalendarActual(event)) {
       next.actual = saved.actual;
+      if(saved.actualSource) next.actualSource = saved.actualSource;
+    } else if (hasPublishedCalendarActual(event) && !event.actualSource && saved.actualSource?.name === 'BLS') {
+      delete next.actualSource;
     }
     merged.set(event.id,next);
   }

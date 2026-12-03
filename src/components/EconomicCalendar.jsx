@@ -1,5 +1,6 @@
+import {blsKindsForEvents, mergeBlsActuals} from '../lib/bls-calendar.js';
 import React, { useEffect, useMemo, useState } from 'react';
-import { fetchEconomicCalendar, fetchCalendarHistory, CALENDAR_SOURCE_URL } from '../services/economic-calendar.js';
+import { fetchEconomicCalendar, fetchCalendarHistory, fetchCalendarBlsReleases, CALENDAR_SOURCE_URL } from '../services/economic-calendar.js';
 import { calendarDayKey, calendarClockTime, CALENDAR_TIME_ZONE, shiftCalendarDay, archivePastCalendarEvents, matchesCalendarView, mergeCalendarEvents, recentPublishedCalendarResults } from '../lib/calendar-history.js';
 import { analyzeCalendarEvent, calendarScenarios, hasPublishedCalendarActual } from '../lib/economic-impact.js';
 import { calendarText, calendarEventTitle } from '../lib/calendar-i18n.js';
@@ -111,7 +112,8 @@ function EventCard({ event, lang, c, now }) {
           {releaseAt > now && !resultPublished && <BeforeRelease event={event} lang={lang} c={c}/>}
           <ImpactContext event={event} lang={lang} c={c}/>
         </>}
-        <a href={CALENDAR_SOURCE_URL} target="_blank" rel="noreferrer">{c.source}: ShowMyTrades ↗</a>
+        <a href={event.archiveSource?.url || CALENDAR_SOURCE_URL} target="_blank" rel="noreferrer">{c.source}: {event.archiveSource?.name || 'ShowMyTrades'} ↗</a>
+        {event.actualSource?.name === 'BLS' && <a href={event.actualSource.url} target="_blank" rel="noreferrer">{c.actual}: BLS ↗</a>}
       </div>
     </details>
   </article>;
@@ -177,6 +179,21 @@ export default function EconomicCalendar({ lang='ku' }) {
   useEffect(() => { setVisibleLimit(60); },[windowDays,historyDays,historyDate,impact,metalsOnly,search]);
   const history = useMemo(() => mergeCalendarEvents(archive.events,captured),[archive.events,captured]);
   const combined = useMemo(() => mergeCalendarEvents(history,data.events),[history,data.events]);
+  useEffect(() => {
+    // The standard calendar loads on its own. Check BLS once per minute only
+    // around a supported release, and stop once a BLS actual is captured.
+    const pending = blsKindsForEvents(combined,now,35*60_000);
+    if(!pending.length) return;
+    const controller = new AbortController();
+    fetchCalendarBlsReleases(pending,controller.signal).then(releases => {
+      if(controller.signal.aborted || !releases.length) return;
+      const official = mergeBlsActuals(combined,releases,Date.now()).filter((event,index) =>
+        event !== combined[index] && event.actualSource?.name === 'BLS');
+      if(official.length) setCaptured(previous=>mergeCalendarEvents(previous,official));
+    }).catch(()=>{});
+    return ()=>controller.abort();
+  },[combined,now]);
+
   const latestActuals = useMemo(() => recentPublishedCalendarResults(combined,now,30),[combined,now]);
   const isPastView=windowDays === 'history' || windowDays === 'results';
   const visible = useMemo(() => {
@@ -293,6 +310,12 @@ export default function EconomicCalendar({ lang='ku' }) {
       <span>{c.updated}: {data.publishedAt ? releaseDate(data.publishedAt,lang) + ' · ' + releaseTime(data.publishedAt) : '—'} (UTC+3)</span>
       <a href={CALENDAR_SOURCE_URL} target="_blank" rel="noreferrer">{c.source}: ShowMyTrades ↗</a>
     </div>
+    <nav className="ec-status" aria-label={lang==='ku'?'بەراوردی سەرچاوەکان':lang==='ar'?'مقارنة المصادر':'Compare sources'}>
+      <strong>{lang==='ku'?'بەراوردی سەرچاوەکان':lang==='ar'?'مقارنة المصادر':'Compare sources'}</strong>
+      <a href="https://www.forexfactory.com/calendar" target="_blank" rel="noreferrer">Forex Factory ↗</a>
+      <a href="https://www.fxstreet.com/economic-calendar" target="_blank" rel="noreferrer">FXStreet ↗</a>
+      <a href="https://finviz.com/calendar/economic" target="_blank" rel="noreferrer">FINVIZ ↗</a>
+    </nav>
     {isPastView && archive.updatedAt && <p className="ec-archive-date">{c.archiveUpdated}: {releaseDate(archive.updatedAt,lang)} · {releaseTime(archive.updatedAt)} (UTC+3)</p>}
     {isPastView && archiveFailed && <p className="ec-archive-warning" role="status">{c.archiveUnavailable}</p>}
     {state === 'error' && <div role="alert" className="ec-error">{data.events.length ? c.stale : c.error} <button type="button" onClick={()=>setRevision(x=>x+1)}>{c.retry}</button></div>}

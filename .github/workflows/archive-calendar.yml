@@ -2,8 +2,8 @@ name: Archive economic calendar results
 
 on:
   schedule:
-    # Every two hours to leave room for delays within the six-hour lookback.
-    - cron: '17 */2 * * *'
+    # Twice an hour, off the top of the hour, within the six-hour provider window.
+    - cron: '17,47 * * * *'
   workflow_dispatch:
   push:
     branches: [master]
@@ -33,16 +33,30 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Capture actual and forecast values from source
-        run: node scripts/archive-calendar.mjs
-      - name: Commit archive only if changed
+      - name: Capture and publish only changed archive data
         run: |
-          if git diff --quiet -- public/data/economic-calendar-history.json; then
-            echo "No new published calendar results"
-            exit 0
-          fi
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add public/data/economic-calendar-history.json
-          git commit -m "data: publish archived economic calendar releases"
-          git push origin HEAD:master
+          for attempt in 1 2 3; do
+            git fetch origin master
+            # The runner owns this clean checkout. Recompute on the latest data
+            # instead of rebasing the whole JSON and overwriting a concurrent capture.
+            git reset --hard FETCH_HEAD
+            node scripts/archive-calendar.mjs
+            if git diff --quiet -- public/data/economic-calendar-history.json; then
+              echo "No new published calendar results"
+              exit 0
+            fi
+            git add public/data/economic-calendar-history.json
+            git commit -m "data: publish archived economic calendar releases"
+            if git push origin HEAD:master; then exit 0; fi
+            git fetch origin master
+            if [ "$(git rev-parse FETCH_HEAD)" = "$(git rev-parse HEAD^)" ]; then
+              echo "::error::Calendar archive push failed without a branch race"
+              exit 1
+            fi
+            echo "::warning::Production branch moved; recomputing the calendar archive (attempt $attempt)"
+          done
+          echo "::error::Calendar archive could not publish after three branch races"
+          exit 1
